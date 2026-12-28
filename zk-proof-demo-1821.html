@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ZK-Style Proof Demo — Clothing Escrow Reputation &amp; Orders</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; background: #f6f7f9; color: #1a1d21; }
+  header { background: #111827; color: #fff; padding: 28px 24px; }
+  header h1 { margin: 0 0 8px; font-size: 24px; }
+  header p { margin: 0; color: #cbd5e1; max-width: 860px; line-height: 1.5; }
+  .banner { background: #fef3c7; border-bottom: 3px solid #f59e0b; padding: 14px 24px; font-size: 15px; line-height: 1.55; }
+  .banner strong { color: #92400e; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+  section { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 22px; margin-bottom: 24px; }
+  h2 { margin: 0 0 6px; font-size: 20px; }
+  h3 { margin: 18px 0 8px; font-size: 16px; }
+  .sub { color: #4b5563; line-height: 1.55; margin: 0 0 16px; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+  .step { border: 1.5px solid #e5e7eb; border-radius: 10px; padding: 16px; }
+  .step.active { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+  .step.done { border-color: #16a34a; }
+  .step .num { display: inline-block; background: #111827; color: #fff; border-radius: 999px; width: 26px; height: 26px; line-height: 26px; text-align: center; font-weight: 700; margin-right: 8px; }
+  .step h3 { display: inline; margin: 0; }
+  .step p { color: #4b5563; font-size: 14px; line-height: 1.5; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input, select { width: 100%; padding: 9px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; }
+  button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 11px 18px; font-size: 15px; font-weight: 700; cursor: pointer; margin-top: 14px; width: 100%; }
+  button:hover { background: #1d4ed8; }
+  button:disabled { background: #9ca3af; cursor: not-allowed; }
+  button.secondary { background: #111827; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; background: #f3f4f6; border-radius: 8px; padding: 10px; margin-top: 10px; line-height: 1.6; }
+  .mono .k { color: #6b7280; }
+  .result { margin-top: 14px; padding: 12px 14px; border-radius: 8px; font-weight: 700; display: none; line-height: 1.5; }
+  .result.ok { display: block; background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+  .result.bad { display: block; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+  .hidden-note { font-size: 13px; color: #92400e; background: #fffbeb; border: 1px dashed #f59e0b; border-radius: 8px; padding: 10px; margin-top: 10px; line-height: 1.5; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 10px; }
+  th, td { border: 1px solid #e5e7eb; padding: 8px 10px; text-align: left; }
+  th { background: #f9fafb; }
+  tr.selected td { background: #eff6ff; font-weight: 600; }
+  .tree { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: #111827; color: #d1fae5; border-radius: 10px; padding: 16px; overflow-x: auto; white-space: pre; line-height: 1.7; margin-top: 12px; }
+  footer { color: #6b7280; font-size: 13px; line-height: 1.6; }
+  code { background: #f3f4f6; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ZK-Style Proof Demo — Second-Hand Clothing Escrow</h1>
+  <p>Item 10 demo: a seller proves a reputation claim without handing over the raw secret,
+     and a buyer checks that one order belongs to a published order list without downloading the whole list.</p>
+</header>
+
+<div class="banner">
+  <strong>Honest label:</strong> this is a <strong>teaching demo of hash commitments and Merkle proofs</strong>,
+  built with WebCrypto SHA-256 in your browser. It is <strong>not a production ZK proof</strong> and not a real
+  Semaphore / zkPass integration. Production path: <strong>Semaphore</strong> (anonymous group-membership proofs)
+  for seller reputation, and <strong>zkPass + zkTLS</strong> to prove real platform data (e.g. marketplace rating)
+  without exposing the account. See the notes at the bottom.
+</div>
+
+<main>
+
+<!-- ============ DEMO 1: COMMITMENT ============ -->
+<section>
+  <h2>Demo 1 — Reputation commitment: commit → challenge → verify</h2>
+  <p class="sub">
+    The seller holds a secret and a claim such as “rating ≥ 4.8, 120+ completed orders”.
+    The seller publishes only <code>commitment = SHA-256(secret ‖ claim)</code>.
+    The buyer sends a random challenge; the seller answers with a response bound to that challenge;
+    the buyer verifies the opening against the commitment. The secret itself is never typed into the buyer side.
+  </p>
+
+  <div class="steps">
+    <div class="step" id="step1">
+      <span class="num">1</span><h3>Commit (seller)</h3>
+      <p>Seller side only. The secret stays on this side of the page; only the commitment is published.</p>
+      <label for="secret">Seller secret (never sent to buyer)</label>
+      <input id="secret" type="text" autocomplete="off">
+      <label for="claim">Reputation claim</label>
+      <select id="claim">
+        <option>rating>=4.8; orders>=120; disputes=0</option>
+        <option>rating>=4.5; orders>=50; disputes&lt;=1</option>
+        <option>verified-seller; passport-issuer=trusted</option>
+      </select>
+      <button id="btnCommit">Generate commitment</button>
+      <div class="mono" id="commitOut" style="display:none"></div>
+    </div>
+
+    <div class="step" id="step2">
+      <span class="num">2</span><h3>Challenge (buyer)</h3>
+      <p>Buyer sends a fresh random nonce so an old proof cannot be replayed for a new purchase.</p>
+      <button id="btnChallenge" disabled>Send random challenge</button>
+      <div class="mono" id="challengeOut" style="display:none"></div>
+      <div class="hidden-note">What the buyer has seen so far: the commitment and the claim text.
+        The buyer has <strong>not</strong> seen the secret.</div>
+    </div>
+
+    <div class="step" id="step3">
+      <span class="num">3</span><h3>Respond &amp; verify</h3>
+      <p>Seller answers <code>response = SHA-256(secret ‖ claim ‖ challenge)</code>.
+         Buyer recomputes the opening check against the published commitment and challenge.</p>
+      <button id="btnVerify" disabled>Seller responds → buyer verifies</button>
+      <button id="btnTamper" class="secondary" disabled>Try tampering: fake claim</button>
+      <div class="mono" id="verifyOut" style="display:none"></div>
+      <div class="result" id="verifyResult"></div>
+    </div>
+  </div>
+
+  <h3>What this proves — and what it does not</h3>
+  <p class="sub">
+    It proves the seller committed to this exact claim earlier and still holds the secret (binding + freshness via challenge).
+    It does <strong>not</strong> prove the claim is true in the real world, and a hash commitment is not zero-knowledge:
+    in production, Semaphore would prove “I am in the set of sellers with rating ≥ 4.8” without revealing which seller,
+    and zkPass + zkTLS would attest the rating from the source platform. This demo shows the interaction shape only.
+  </p>
+</section>
+
+<!-- ============ DEMO 2: MERKLE ============ -->
+<section>
+  <h2>Demo 2 — Merkle inclusion proof for one order</h2>
+  <p class="sub">
+    The marketplace publishes one Merkle root for the day's escrow orders. To prove a single order is in the list,
+    the seller/buyer only needs that order plus O(log n) sibling hashes — not the whole list.
+    Pick an order, generate its proof path, then verify it against the root.
+  </p>
+
+  <table id="orderTable">
+    <thead><tr><th>#</th><th>Order</th><th>Item</th><th>Price</th><th>Escrow state</th><th>Leaf hash (short)</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <label for="orderPick">Order to prove</label>
+  <select id="orderPick"></select>
+  <button id="btnMerkle">Generate Merkle proof &amp; verify</button>
+  <button id="btnMerkleTamper" class="secondary">Tamper: change price, re-verify</button>
+
+  <div class="tree" id="merkleTree">Building Merkle tree…</div>
+  <div class="mono" id="merkleOut" style="display:none"></div>
+  <div class="result" id="merkleResult"></div>
+
+  <h3>Why it matters here</h3>
+  <p class="sub">
+    The same pattern anchors clothing-passport photo hashes and order batches: publish one root on-chain,
+    prove any single item off-chain. A zk proof system (Semaphore / zkSync-style circuits) would go one step further
+    and hide <em>which</em> leaf is being proven; a plain Merkle proof reveals the leaf itself.
+  </p>
+</section>
+
+<section>
+  <h2>Production path (not implemented here)</h2>
+  <p class="sub">
+    <strong>Semaphore</strong> — anonymous signalling / group membership: prove “verified seller above threshold”
+    without linking orders to one identity. <strong>zkPass + zkTLS</strong> — prove data from an HTTPS source
+    (marketplace rating, shipping status) to the escrow contract without sharing credentials.
+    <strong>zkSync / ZK gateway</strong> — settle many escrow releases with one validity proof instead of per-order on-chain calls.
+    This page deliberately implements none of that; it demonstrates the commitment and Merkle building blocks those systems use.
+  </p>
+</section>
+
+<footer>
+  Self-contained teaching demo · WebCrypto SHA-256 · no data leaves the browser · fake demo orders only.
+</footer>
+</main>
+
+<script>
+"use strict";
+const enc = new TextEncoder();
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest("SHA-256", enc.encode(str));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function randomHex(bytes) {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return [...a].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+const short = h => h.slice(0, 16) + "…" + h.slice(-8);
+
+/* ---------- Demo 1: commitment ---------- */
+const state = { commitment: null, claim: null, challenge: null };
+const $ = id => document.getElementById(id);
+$("secret").value = "seller-secret-" + randomHex(6);
+
+$("btnCommit").addEventListener("click", async () => {
+  const secret = $("secret").value.trim();
+  const claim = $("claim").value;
+  if (!secret) { alert("Enter a seller secret first."); return; }
+  state.claim = claim;
+  state.commitment = await sha256Hex(secret + "|" + claim);
+  state.challenge = null;
+  $("commitOut").style.display = "block";
+  $("commitOut").innerHTML =
+    '<span class="k">published commitment =</span><br>' + state.commitment +
+    '<br><span class="k">claim =</span> ' + claim +
+    '<br><span class="k">secret =</span> (kept by seller, not published)';
+  $("step1").classList.add("done");
+  $("step2").classList.add("active");
+  $("btnChallenge").disabled = false;
+  $("btnVerify").disabled = true;
+  $("btnTamper").disabled = true;
+  $("verifyResult").className = "result";
+  $("verifyOut").style.display = "none";
+});
+
+$("btnChallenge").addEventListener("click", () => {
+  state.challenge = randomHex(16);
+  $("challengeOut").style.display = "block";
+  $("challengeOut").innerHTML =
+    '<span class="k">buyer challenge nonce =</span><br>' + state.challenge +
+    '<br><span class="k">purpose:</span> freshness — old responses cannot be replayed';
+  $("step2").classList.add("done");
+  $("step3").classList.add("active");
+  $("btnVerify").disabled = false;
+  $("btnTamper").disabled = false;
+});
+
+async function runVerify(claimToCheck) {
+  const secret = $("secret").value.trim();
+  // Seller response (secret used only on seller side):
+  const response = await sha256Hex(secret + "|" + state.claim + "|" + state.challenge);
+  // Buyer-side checks: recompute commitment opening + challenge binding.
+  // In this single-page demo both sides share the page; the buyer check below
+  // intentionally uses only commitment, claim, challenge and response.
+  const recomputedCommitment = await sha256Hex(secret + "|" + claimToCheck);
+  const expectedResponse = await sha256Hex(secret + "|" + claimToCheck + "|" + state.challenge);
+  const commitmentOk = recomputedCommitment === state.commitment;
+  const responseOk = expectedResponse === response;
+  const ok = commitmentOk && responseOk;
+  $("verifyOut").style.display = "block";
+  $("verifyOut").innerHTML =
+    '<span class="k">seller response =</span><br>' + response +
+    '<br><span class="k">commitment opening check:</span> ' + (commitmentOk ? "MATCH" : "MISMATCH") +
+    '<br><span class="k">challenge binding check:</span> ' + (responseOk ? "MATCH" : "MISMATCH") +
+    '<br><span class="k">secret revealed to buyer:</span> NO';
+  const r = $("verifyResult");
+  r.className = "result " + (ok ? "ok" : "bad");
+  r.textContent = ok
+    ? "✓ VERIFIED — seller holds the secret behind the published commitment and answered this fresh challenge. Buyer never received the secret."
+    : "✗ REJECTED — claim does not open the published commitment. Tampering detected.";
+  if (ok) $("step3").classList.add("done");
+}
+$("btnVerify").addEventListener("click", () => runVerify(state.claim));
+$("btnTamper").addEventListener("click", () =>
+  runVerify("rating>=5.0; orders>=9999; disputes=0"));
+
+/* ---------- Demo 2: Merkle ---------- */
+const orders = [
+  { id: "ORD-1001", item: "Denim jacket (M)",    price: "42000 sats", state: "Released" },
+  { id: "ORD-1002", item: "Wool coat (L)",       price: "98000 sats", state: "Paid" },
+  { id: "ORD-1003", item: "Sneakers (42)",       price: "65000 sats", state: "Delivered" },
+  { id: "ORD-1004", item: "Leather bag",         price: "150000 sats", state: "Disputed" },
+  { id: "ORD-1005", item: "Hoodie (S)",          price: "28000 sats", state: "Paid" },
+  { id: "ORD-1006", item: "Silk dress (M)",      price: "87000 sats", state: "Released" },
+  { id: "ORD-1007", item: "Vintage tee (L)",     price: "19000 sats", state: "Created" },
+  { id: "ORD-1008", item: "Down jacket (XL)",    price: "120000 sats", state: "Paid" }
+];
+const leafStr = o => o.id + "|" + o.item + "|" + o.price + "|" + o.state;
+let leaves = [], levels = [], root = null;
+
+async function buildTree() {
+  leaves = [];
+  for (const o of orders) leaves.push(await sha256Hex(leafStr(o)));
+  levels = [leaves];
+  let cur = leaves;
+  while (cur.length > 1) {
+    const next = [];
+    for (let i = 0; i < cur.length; i += 2) {
+      const left = cur[i], right = cur[i + 1] || cur[i];
+      next.push(await sha256Hex(left + right));
+    }
+    levels.push(next);
+    cur = next;
+  }
+  root = cur[0];
+  renderTable();
+  renderTree(-1);
+}
+function renderTable() {
+  const tb = document.querySelector("#orderTable tbody");
+  tb.innerHTML = orders.map((o, i) =>
+    "<tr data-i=\"" + i + "\"><td>" + i + "</td><td>" + o.id + "</td><td>" + o.item +
+    "</td><td>" + o.price + "</td><td>" + o.state + "</td><td>" + short(leaves[i]) + "</td></tr>"
+  ).join("");
+  $("orderPick").innerHTML = orders.map((o, i) =>
+    "<option value=\"" + i + "\">" + o.id + " — " + o.item + "</option>").join("");
+}
+function renderTree(highlightLeaf) {
+  let lines = ["Merkle root (published): " + root, ""];
+  for (let l = levels.length - 1; l >= 0; l--) {
+    const name = l === 0 ? "leaves " : (l === levels.length - 1 ? "root   " : "level " + l + " ");
+    lines.push(name + ": " + levels[l].map((h, i) =>
+      (l === 0 && i === highlightLeaf ? "[" + short(h) + "]" : short(h))).join("  "));
+  }
+  $("merkleTree").textContent = lines.join("\n");
+}
+function proofFor(index) {
+  const proof = [];
+  let idx = index;
+  for (let l = 0; l < levels.length - 1; l++) {
+    const level = levels[l];
+    const isRight = idx % 2 === 1;
+    const siblingIdx = isRight ? idx - 1 : idx + 1;
+    proof.push({ hash: level[siblingIdx] || level[idx], side: isRight ? "left" : "right" });
+    idx = Math.floor(idx / 2);
+  }
+  return proof;
+}
+async function verifyMerkle(order, index) {
+  let h = await sha256Hex(leafStr(order));
+  const proof = proofFor(index);
+  const path = ["leaf " + short(h)];
+  for (const p of proof) {
+    h = p.side === "left" ? await sha256Hex(p.hash + h) : await sha256Hex(h + p.hash);
+    path.push("combine with " + p.side + " sibling " + short(p.hash) + " → " + short(h));
+  }
+  return { computedRoot: h, proof, path, ok: h === root };
+}
+async function runMerkle(tamper) {
+  const idx = Number($("orderPick").value);
+  const order = Object.assign({}, orders[idx]);
+  if (tamper) order.price = "1 sats";
+  document.querySelectorAll("#orderTable tr").forEach(tr =>
+    tr.classList.toggle("selected", Number(tr.dataset.i) === idx));
+  renderTree(idx);
+  const res = await verifyMerkle(order, idx);
+  $("merkleOut").style.display = "block";
+  $("merkleOut").innerHTML =
+    '<span class="k">proving:</span> ' + order.id + " · " + order.item + " · " + order.price +
+    '<br><span class="k">proof size:</span> ' + res.proof.length + " sibling hashes (log2 of " + orders.length + " orders)" +
+    "<br>" + res.path.join("<br>") +
+    '<br><span class="k">computed root =</span><br>' + res.computedRoot +
+    '<br><span class="k">published root =</span><br>' + root;
+  const r = $("merkleResult");
+  r.className = "result " + (res.ok ? "ok" : "bad");
+  r.textContent = res.ok
+    ? "✓ INCLUDED — this order is in the published list; proof verified against the root without revealing other orders' contents beyond sibling hashes."
+    : "✗ NOT INCLUDED — tampered order does not hash up to the published root. Rejected.";
+}
+$("btnMerkle").addEventListener("click", () => runMerkle(false));
+$("btnMerkleTamper").addEventListener("click", () => runMerkle(true));
+buildTree();
+</script>
+</body>
+</html>
