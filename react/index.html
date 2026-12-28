@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ONE RACK — React + MetaMask + Chainlink + The Graph</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:#f6f7f9;color:#0f172a}
+header{background:#0f172a;color:#fff;padding:20px 32px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+h1{margin:0;font-size:24px}.sub{color:#cbd5e1;font-size:13px;margin-top:4px}
+main{max-width:1200px;margin:0 auto;padding:24px}
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+input,select{height:44px;padding:0 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px;background:#fff}
+.grid{display:grid;grid-template-columns:1fr 384px;gap:24px}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}@media(max-width:700px){.cards{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.card.sel{outline:2px solid #2563eb}.ph{height:110px;border-radius:8px;background:linear-gradient(135deg,#dbeafe,#e0e7ff);display:flex;align-items:center;justify-content:center;font-size:40px}
+.tag{display:inline-block;background:#dcfce7;color:#166534;border-radius:999px;padding:2px 8px;font-size:12px}
+.price{font-variant-numeric:tabular-nums;font-weight:700}.muted{color:#475569;font-size:13px}.hash{font-family:monospace;font-size:11px;word-break:break-all;background:#f1f5f9;padding:6px;border-radius:6px}
+button{height:44px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;padding:0 16px}
+button.sec{background:#fff;color:#0f172a;border:1px solid #cbd5e1}button:disabled{opacity:.5}
+.panel{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:20px;height:fit-content;display:flex;flex-direction:column;gap:12px}
+.log{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:12px;font-family:monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto}
+pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;font-size:12px;overflow:auto}
+section{margin-top:24px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:20px}
+</style></head><body><div id="root"></div>
+<script src="react.production.min.js"></script>
+<script src="react-dom.production.min.js"></script>
+<script>
+const {useEffect,useMemo,useState}=React;
+const h=React.createElement;
+const parseEther=s=>BigInt(Math.round(parseFloat(s)*1e6))*10n**12n;
+// ABI encoding (selectors verified with viem encodeFunctionData):
+// createOrder(uint256,address,uint256)=0xe2b91afb, pay(uint256)=0xc290d691
+const pad32=v=>BigInt(v).toString(16).padStart(64,"0");
+function encodeFunctionData({functionName,args}){
+  if(functionName==="createOrder") return "0xe2b91afb"+pad32(args[0])+args[1].slice(2).toLowerCase().padStart(64,"0")+pad32(args[2]);
+  if(functionName==="pay") return "0xc290d691"+pad32(args[0]);
+  throw new Error("unknown function "+functionName);
+}
+
+// ---------- Item 1: fake data provider (async, like a real API) ----------
+const LISTINGS=[
+ {id:2,name:"Vintage Denim Jacket",brand:"Levi's",size:"M",cond:"Very good",sats:350000,passport:"Verified #2",hash:"sha256:9f2c…a41b",seller:"0x0271b517863651adc4a03D553bF8ED716f974bC6",rating:4.9},
+ {id:3,name:"Wool Overcoat",brand:"COS",size:"L",cond:"Good",sats:520000,passport:"Verified #3",hash:"sha256:71de…09c2",seller:"0x0271b517863651adc4a03D553bF8ED716f974bC6",rating:4.8},
+ {id:4,name:"Running Shoes",brand:"Nike",size:"42",cond:"Like new",sats:180000,passport:"Pending",hash:"sha256:b803…77f0",seller:"0x0271b517863651adc4a03D553bF8ED716f974bC6",rating:4.7},
+ {id:5,name:"Silk Scarf",brand:"Hermès style",size:"One size",cond:"Very good",sats:95000,passport:"Verified #5",hash:"sha256:44aa…c91d",seller:"0x0271b517863651adc4a03D553bF8ED716f974bC6",rating:5.0},
+ {id:6,name:"Leather Boots",brand:"Dr. Martens",size:"43",cond:"Good",sats:410000,passport:"Verified #6",hash:"sha256:de10…3b6a",seller:"0x0271b517863651adc4a03D553bF8ED716f974bC6",rating:4.6},
+ {id:7,name:"Cashmere Sweater",brand:"Uniqlo",size:"S",cond:"Like new",sats:150000,passport:"Verified #7",hash:"sha256:08f7…e552",seller:"0x0271b517863651adc4a03D553bF8ED716f974bC6",rating:4.9}];
+const FakeDataProvider={fetchListings:()=>new Promise(r=>setTimeout(()=>r(LISTINGS),400))};
+
+// ---------- Item 3: MetaMask -> ClothingEscrow on PulseChain testnet ----------
+const ESCROW="0x6a9b56F659051427d408c7533Dcf0357b425f046"; // deployed, chainId 943
+const CHAIN={chainId:"0x3af",chainName:"PulseChain Testnet v4",nativeCurrency:{name:"tPLS",symbol:"tPLS",decimals:18},
+ rpcUrls:["https://rpc.v4.testnet.pulsechain.com"],blockExplorerUrls:["https://scan.v4.testnet.pulsechain.com"]};
+const ABI=[
+ {type:"function",name:"createOrder",stateMutability:"payable",inputs:[{name:"listingId",type:"uint256"},{name:"seller",type:"address"},{name:"priceWei",type:"uint256"}],outputs:[{type:"uint256"}]},
+ {type:"function",name:"pay",stateMutability:"payable",inputs:[{name:"orderId",type:"uint256"}],outputs:[]}];
+async function connectMetaMask(log){
+  if(!window.ethereum) throw new Error("MetaMask not detected — install the extension first.");
+  const accounts=await window.ethereum.request({method:"eth_requestAccounts"}); // CTA click triggers MetaMask popup
+  try{await window.ethereum.request({method:"wallet_switchEthereumChain",params:[{chainId:CHAIN.chainId}]});}
+  catch(e){ if(e.code===4902) await window.ethereum.request({method:"wallet_addEthereumChain",params:[CHAIN]}); else throw e; }
+  log("Connected: "+accounts[0]+" on PulseChain testnet (943)");
+  return accounts[0];
+}
+async function sendEscrowTx(log,fn,args,valueTpls){
+  const from=await connectMetaMask(log);
+  const data=encodeFunctionData({abi:ABI,functionName:fn,args});
+  // eth_sendTransaction opens MetaMask: user reviews amount+gas and signs (or rejects, code 4001)
+  const tx=await window.ethereum.request({method:"eth_sendTransaction",
+    params:[{from,to:ESCROW,data,value:"0x"+parseEther(String(valueTpls)).toString(16)}]});
+  log(fn+" tx: "+tx+"\nhttps://scan.v4.testnet.pulsechain.com/#/tx/"+tx);
+  return tx;
+}
+
+// ---------- Item 6a: Chainlink BTC/USD via AggregatorV3Interface.latestRoundData() ----------
+const FEED="0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c"; // BTC/USD, Ethereum mainnet, 8 decimals
+async function readChainlinkBtcUsd(){
+  let j=null,lastErr=null;
+  for(const rpc of ["https://ethereum-rpc.publicnode.com","https://eth.llamarpc.com","https://cloudflare-eth.com"]){
+    try{const res=await fetch(rpc,{method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_call",params:[{to:FEED,data:"0xfeaf968c"},"latest"]})}); // latestRoundData()
+      j=await res.json(); if(j.result&&j.result!=="0x") break; lastErr=new Error("empty eth_call result from "+rpc);
+    }catch(e){lastErr=e;}
+  }
+  if(!j||!j.result||j.result==="0x") throw lastErr||new Error("all RPC endpoints failed");
+  const w=i=>BigInt("0x"+j.result.slice(2+i*64,2+(i+1)*64));
+  return {roundId:w(0).toString(),price:Number(w(1))/1e8,updatedAt:new Date(Number(w(3))*1000).toISOString()};
+}
+
+// ---------- Item 6b: The Graph — subgraph schema + GraphQL query (runnable structure) ----------
+const SUBGRAPH_SCHEMA=`type Listing @entity { id: ID! seller: Bytes! priceWei: BigInt! passportTokenId: BigInt! }
+type Order @entity { id: ID! listing: Listing! buyer: Bytes! seller: Bytes! state: String! createdAt: BigInt! }
+type Passport @entity { id: ID! owner: Bytes! photoHash: Bytes! }`;
+const ORDERS_QUERY=`query OrdersByBuyer($buyer: Bytes!) {
+  orders(where: { buyer: $buyer }, orderBy: createdAt, orderDirection: desc) {
+    id state createdAt listing { id priceWei passportTokenId } } }`;
+async function querySubgraph(url,buyer){
+  const res=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({query:ORDERS_QUERY,variables:{buyer}})});
+  return res.json();
+}
+
+function App(){
+  const [items,setItems]=useState([]);const [q,setQ]=useState("");const [cond,setCond]=useState("All");
+  const [sel,setSel]=useState(null);const [logLines,setLogLines]=useState(["Ready. Pick an item, then Buy / Pay triggers MetaMask."]);
+  const [btc,setBtc]=useState("reading Chainlink feed…");const [graphOut,setGraphOut]=useState("");
+  const log=m=>setLogLines(p=>[m,...p]);
+  useEffect(()=>{FakeDataProvider.fetchListings().then(d=>{setItems(d);setSel(d[0]);});},[]);
+  useEffect(()=>{readChainlinkBtcUsd().then(r=>setBtc(`BTC/USD $${r.price.toLocaleString()} (round ${r.roundId}, updated ${r.updatedAt})`))
+    .catch(e=>setBtc("Chainlink read failed: "+e.message));},[]);
+  const shown=useMemo(()=>items.filter(i=>(cond==="All"||i.cond===cond)&&(i.name+i.brand).toLowerCase().includes(q.toLowerCase())),[items,q,cond]);
+  const guard=async fn=>{try{await fn();}catch(e){log(e.code===4001?"User rejected in MetaMask (4001). No transaction sent.":"Error: "+e.message);}};
+  return h("div",null,
+   h("header",null,h("div",null,h("h1",null,"ONE RACK — Second-hand Clothing Escrow"),
+     h("div",{className:"sub"},"React page · fake data provider · MetaMask CTA · Chainlink price · The Graph query")),
+     h("div",null,h("div",{className:"sub"},"Chainlink BTC/USD (live eth_call)"),h("strong",null,btc))),
+   h("main",null,
+    h("div",{className:"toolbar"},
+      h("input",{placeholder:"Search listings…",value:q,onChange:e=>setQ(e.target.value)}),
+      h("select",{value:cond,onChange:e=>setCond(e.target.value)},["All","Like new","Very good","Good"].map(c=>h("option",{key:c},c)))),
+    h("div",{className:"grid"},
+     h("div",{className:"cards"},shown.map(i=>h("div",{key:i.id,className:"card"+(sel&&sel.id===i.id?" sel":"")},
+        h("div",{className:"ph"},"👕"),h("strong",null,i.name),
+        h("div",{className:"muted"},`${i.brand} · Size ${i.size} · ${i.cond}`),
+        h("div",{className:"price"},`${i.sats.toLocaleString()} sats`),
+        h("span",{className:"tag"},"NFT passport: "+i.passport),
+        h("div",{className:"hash"},i.hash),
+        h("div",{className:"muted"},"Seller rating "+i.rating),
+        h("button",{onClick:()=>{setSel(i);log("Selected listing #"+i.id+" — now Pay into Escrow.");}},"Buy with Escrow")))),
+     h("aside",{className:"panel"},h("h2",{style:{margin:0}},"Escrow Detail"),
+        sel&&h("div",{className:"muted"},`Listing #${sel.id} · ${sel.name} · demo price 0.01 tPLS on testnet`),
+        h("div",{className:"muted"},"Contract: ClothingEscrow "+ESCROW+" (PulseChain testnet, chainId 943)"),
+        h("button",{disabled:!sel,onClick:()=>guard(()=>sendEscrowTx(log,"createOrder",[BigInt(sel.id),sel.seller,parseEther("0.01")],0.01))},"Pay into Escrow (MetaMask)"),
+        h("button",{className:"sec",onClick:()=>guard(()=>sendEscrowTx(log,"pay",[1n],0.01))},"Pay existing order #1"),
+        h("div",{className:"log"},logLines.join("\n\n")))),
+    h("section",null,h("h2",null,"The Graph — subgraph schema & query"),
+      h("p",{className:"muted"},"Index OrderCreated / Paid / Released events from ClothingEscrow; query order history by buyer. Set your deployed subgraph URL, then run:"),
+      h("pre",null,SUBGRAPH_SCHEMA+"\n\n"+ORDERS_QUERY),
+      h("button",{className:"sec",onClick:async()=>{try{const r=await querySubgraph("https://api.studio.thegraph.com/query/YOUR_SUBGRAPH","0xafeD726cd4227D872c55DAc99e98dECce75E88f0");
+        setGraphOut(JSON.stringify(r,null,2));}catch(e){setGraphOut("Query failed (subgraph not deployed yet): "+e.message);}}},"Run GraphQL query"),
+      graphOut&&h("pre",null,graphOut))));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script></body></html>
