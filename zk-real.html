@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Real ZK Seller Reputation Proof — Semaphore</title>
+<style>body{font-family:system-ui;max-width:860px;margin:40px auto;padding:0 20px;line-height:1.55;color:#0f172a}button{background:#14532d;color:#fff;border:0;border-radius:6px;padding:12px 18px;cursor:pointer;margin:6px 6px 6px 0}button:disabled{opacity:.5}pre{background:#f1f5f9;padding:16px;overflow:auto;border-radius:8px;font-size:12px}.ok{color:#14532d;font-weight:700}.bad{color:#991b1b;font-weight:700}</style></head>
+<body>
+<h1>Real ZK Seller Reputation Proof</h1>
+<p>Semaphore v4 Groth16 proof (snarkjs), not a hash demo. Marketplace admission rule:
+only sellers with rating &ge; 4.5 and &ge; 50 orders have their identity commitment in the group.
+The proof shows <b>"I am one of the admitted sellers"</b> for order-1 without revealing which seller.
+The nullifier prevents reuse for the same order scope.</p>
+<button id="gen">Generate real proof</button>
+<button id="tamper" disabled>Tamper message &amp; verify</button>
+<p id="status">Ready.</p>
+<pre id="out"></pre>
+<script type="module">
+import { Identity } from "https://esm.sh/@semaphore-protocol/identity@4.14.5"
+import { Group } from "https://esm.sh/@semaphore-protocol/group@4.14.5"
+import { generateProof, verifyProof } from "https://esm.sh/@semaphore-protocol/proof@4.14.5"
+const sellers=[["seller-A",4.9,128],["seller-B",4.7,86],["seller-C",4.6,64],["seller-D",4.8,210],["seller-E-low",3.9,12]]
+const ids=sellers.map(s=>new Identity("clothing-escrow-"+s[0]+"-secret"))
+const admitted=sellers.map((s,i)=>({...s,i})).filter(s=>s[1]>=4.5&&s[2]>=50)
+const group=new Group(admitted.map(s=>ids[s.i].commitment))
+let proof=null
+const out=document.getElementById("out"),status=document.getElementById("status")
+out.textContent="Group root: "+group.root+"\nGroup size: "+group.size+" admitted sellers"
+document.getElementById("gen").onclick=async()=>{
+  status.textContent="Generating Groth16 proof (downloads Semaphore artifacts)…"
+  const t0=performance.now()
+  proof=await generateProof(ids[0],group,"order-1:rep>=4.5,ord>=50","order-1")
+  const ok=await verifyProof(proof)
+  status.innerHTML='verifyProof: <span class="'+(ok?"ok":"bad")+'">'+ok+"</span> in "+Math.round(performance.now()-t0)+" ms"
+  out.textContent=JSON.stringify(proof,null,2)
+  document.getElementById("tamper").disabled=false
+}
+document.getElementById("tamper").onclick=async()=>{
+  const bad={...proof,message:(BigInt(proof.message)+1n).toString()}
+  const ok=await verifyProof(bad)
+  status.innerHTML='Tampered message verifyProof: <span class="'+(ok?"bad":"ok")+'">'+ok+" (rejected)</span>"
+}
+</script></body></html>
